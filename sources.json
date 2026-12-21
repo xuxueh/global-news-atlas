@@ -1,0 +1,148 @@
+[
+  {
+    "name": "中国新闻网·国际",
+    "url": "https://www.chinanews.com.cn/rss/world.xml",
+    "category": "自动识别"
+  },
+  {
+    "name": "中国新闻网·要闻",
+    "url": "https://www.chinanews.com.cn/rss/importnews.xml",
+    "category": "自动识别"
+  },
+  {
+    "name": "中国新闻网·即时",
+    "url": "https://www.chinanews.com.cn/rss/scroll-news.xml",
+    "category": "自动识别"
+  },
+  {
+    "name": "中国新闻网·财经",
+    "url": "https://www.chinanews.com.cn/rss/finance.xml",
+    "category": "经济"
+  },
+  {
+    "name": "中国新闻网·社会",
+    "url": "https://www.chinanews.com.cn/rss/society.xml",
+    "category": "自动识别"
+  },
+  {
+    "name": "央视网·国际",
+    "url": "https://www.cctv.com/program/rss/02/02/index.xml",
+    "category": "自动识别",
+    "enabled": false
+  },
+  {
+    "name": "人民网·国际",
+    "url": "http://www.people.com.cn/rss/world.xml",
+    "category": "自动识别",
+    "enabled": false
+  },
+  {
+    "name": "人民网·社会",
+    "url": "http://www.people.com.cn/rss/society.xml",
+    "category": "自动识别",
+    "enabled": false
+  },
+  {
+    "name": "新浪·国际",
+    "url": "https://rss.sina.com.cn/news/world/focus15.xml",
+    "category": "自动识别",
+    "enabled": false
+  },
+  {
+    "name": "新浪·滚动",
+    "url": "https://rss.sina.com.cn/news/marquee/ddt.xml",
+    "category": "自动识别",
+    "enabled": false
+  },
+  {
+    "name": "36氪·科技商业",
+    "url": "https://www.36kr.com/feed",
+    "category": "科技"
+  },
+  {
+    "name": "机器之心·AI",
+    "url": "https://rss.lilydjwg.me/zhihuzhuanlan/jiqizhixin",
+    "category": "AI"
+  },
+  {
+    "name": "IT之家·新奇科技",
+    "url": "http://www.ithome.com/rss/",
+    "category": "自动识别",
+    "enabled": true
+  },
+  {
+    "name": "BBC·欧洲（英文）",
+    "url": "https://feeds.bbci.co.uk/news/world/europe/rss.xml",
+    "category": "自动识别"
+  },
+  {
+    "name": "BBC·中东（英文）",
+    "url": "https://feeds.bbci.co.uk/news/world/middle_east/rss.xml",
+    "category": "自动识别"
+  },
+  {
+    "name": "BBC·非洲（英文）",
+    "url": "https://feeds.bbci.co.uk/news/world/africa/rss.xml",
+    "category": "自动识别"
+  },
+  {
+    "name": "BBC·拉丁美洲（英文）",
+    "url": "https://feeds.bbci.co.uk/news/world/latin_america/rss.xml",
+    "category": "自动识别"
+  },
+  {
+    "name": "BBC·亚洲（英文）",
+    "url": "https://feeds.bbci.co.uk/news/world/asia/rss.xml",
+    "category": "自动识别"
+  },
+  {
+    "name": "BBC Mundo·拉美西语",
+    "url": "https://feeds.bbci.co.uk/mundo/rss.xml",
+    "category": "自动识别"
+  },
+  {
+    "name": "BBC Mundo·拉丁美洲西语",
+    "url": "https://feeds.bbci.co.uk/mundo/america_latina/rss.xml",
+    "category": "自动识别"
+  },
+  {
+    "name": "德国之声·中文",
+    "url": "https://rss.dw.com/rdf/rss-chi-all",
+    "category": "自动识别"
+  },
+  {
+    "name": "CNA·新加坡（英文）",
+    "url": "https://www.channelnewsasia.com/rssfeeds/8395986",
+    "category": "自动识别"
+  },
+  {
+    "name": "CNA·亚洲（英文）",
+    "url": "https://www.channelnewsasia.com/api/v1/rss-outbound-feed?_format=xml&category=6511",
+    "category": "自动识别"
+  },
+  {
+    "name": "8视界·东南亚",
+    "url": "https://www.8world.com/api/v1/rss-outbound-feed?_format=xml&category=181",
+    "category": "自动识别"
+  },
+  {
+    "name": "ABC澳洲新闻·大洋洲（英文）",
+    "url": "https://www.abc.net.au/news/feed/45910/rss.xml",
+    "category": "自动识别"
+  },
+  {
+    "name": "Africanews·非洲（英文）",
+    "url": "https://www.africanews.com/feed/rss",
+    "category": "自动识别"
+  },
+  {
+    "name": "法广·中文",
+    "url": "https://cn.rfi.fr/general/rss",
+    "category": "自动识别"
+  },
+  {
+    "name": "半岛电视台·中东（英文）",
+    "url": "https://www.aljazeera.com/xml/rss/all.xml",
+    "category": "自动识别"
+  }
+]

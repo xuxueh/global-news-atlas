@@ -1,0 +1,21 @@
+services:
+  atlas:
+    build: .
+    container_name: global-news-atlas
+    restart: unless-stopped
+    init: true
+    ports:
+      - "127.0.0.1:8000:8000"
+    environment:
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      GLOBAL_NEWS_ENRICHMENT_CACHE_FILE: /data/enrichment_cache.json
+    volumes:
+      - ./data:/data
+    mem_limit: 384m
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m,noexec,nosuid
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
