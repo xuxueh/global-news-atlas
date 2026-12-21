@@ -10,6 +10,7 @@ import threading
 import time
 from datetime import datetime, timezone
 import urllib.request
+import socket
 import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from email.utils import parsedate_to_datetime
@@ -30,7 +31,10 @@ MAX_STORY_AGE_SECONDS = 7 * 24 * 60 * 60
 UA = "GlobalNewsAtlas/0.1 (personal research dashboard)"
 BROWSER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36"
 SOURCE_FAILURES = {}
+SOURCE_STATE_LOCK = threading.Lock()
+SOURCE_NEXT_PROBE = {}
 SOURCE_CIRCUIT_THRESHOLD = 3
+SOURCE_PROBE_INTERVAL = 300
 DEEPSEEK_URL = "https://api.deepseek.com/chat/completions"
 DEEPSEEK_MODEL = os.environ.get("DEEPSEEK_MODEL", "deepseek-chat")
 ENRICHMENT_CACHE_FILE = Path(os.environ.get("GLOBAL_NEWS_ENRICHMENT_CACHE_FILE", ROOT / "data" / "enrichment_cache.json"))
@@ -43,8 +47,8 @@ DETAIL_PREFETCH_ACTIVE = set()
 DETAIL_PREFETCH_STATE = {"running": False, "candidateCount": 0, "cached": 0, "failed": 0, "updatedAt": 0}
 DETAIL_RATE_LOCK = threading.Lock()
 DETAIL_RATE_BUCKETS = {}
-DETAIL_RATE_CAPACITY = 30
-DETAIL_RATE_PER_SECOND = 0.5
+DETAIL_RATE_CAPACITY = max(1, int(os.environ.get("GLOBAL_NEWS_DETAIL_RATE_CAPACITY", "30")))
+DETAIL_RATE_PER_SECOND = max(0.01, float(os.environ.get("GLOBAL_NEWS_DETAIL_RATE_PER_SECOND", "0.5")))
 THEMES = ("国际政治", "冲突与安全", "经济与产业", "科技与AI", "气候与灾害", "社会与健康", "科学与文化", "奇闻趣事")
 
 # Intentionally conservative gazetteer: an article is shown only when its title
@@ -525,9 +529,38 @@ def enrich_events(events):
         row["searchText"] = " ".join([str(row.get("summary") or "")] + [str(x) for x in facts])[:1200]
     return rows
 
+def _validate_remote_url(url):
+    """Reject non-web URLs and any hostname resolving to a local/reserved IP."""
+    parsed = urlparse(str(url).strip())
+    if parsed.scheme not in ("http", "https") or not parsed.hostname or parsed.username or parsed.password:
+        raise ValueError("RSS 地址必须使用 http/https 且不能包含用户凭据")
+    host = parsed.hostname
+    try:
+        addresses = {info[4][0] for info in socket.getaddrinfo(host, parsed.port or (443 if parsed.scheme == "https" else 80), type=socket.SOCK_STREAM)}
+    except socket.gaierror as exc:
+        raise ValueError("RSS 主机名无法解析") from exc
+    for value in addresses:
+        address = ipaddress.ip_address(value)
+        if (address.is_private or address.is_loopback or address.is_link_local or address.is_reserved
+                or address.is_unspecified or address.is_multicast):
+            raise ValueError("RSS 地址解析到了不允许访问的内网或保留 IP")
+    return parsed
+
+
+class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        _validate_remote_url(newurl)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+SAFE_URL_OPENER = urllib.request.build_opener(_SafeRedirectHandler())
+
+
 def fetch_text(url: str, user_agent=UA):
+    _validate_remote_url(url)
     req = urllib.request.Request(url, headers={"User-Agent": user_agent, "Accept": "application/rss+xml, application/atom+xml, application/xml, text/xml, */*"})
-    with urllib.request.urlopen(req, timeout=5) as response:
+    with SAFE_URL_OPENER.open(req, timeout=5) as response:
+        _validate_remote_url(response.geturl())
         return response.read(2_000_000).decode("utf-8", errors="replace")
 
 DEFAULT_SOURCES = [
@@ -847,10 +880,22 @@ def _publisher_key(source):
             return publisher
     return re.split(r"[·|/：:]", name, maxsplit=1)[0].strip() or name
 
+def _safe_rss_events(source):
+    try:
+        return rss_events(source)
+    except Exception as exc:
+        return [], {"count": 0, "received": 0, "skipped": 0, "status": "error",
+                    "lastAttemptAt": int(time.time() * 1000), "message": str(exc)[:160]}
+
+
 def build_feed(merge_audit=None):
     sources = load_sources()
-    jobs = [(source, lambda s=source: rss_events(s)) for source in sources
-            if source.get("enabled", True) and SOURCE_FAILURES.get(source["name"], 0) < SOURCE_CIRCUIT_THRESHOLD]
+    probe_now = time.time()
+    with SOURCE_STATE_LOCK:
+        jobs = [(source, lambda s=source: _safe_rss_events(s)) for source in sources
+                if source.get("enabled", True)
+                and (SOURCE_FAILURES.get(source["name"], 0) < SOURCE_CIRCUIT_THRESHOLD
+                     or probe_now >= SOURCE_NEXT_PROBE.get(source["name"], 0))]
     with ThreadPoolExecutor(max_workers=max(1, min(12, len(jobs)))) as pool:
         results = list(pool.map(lambda job: job[1](), jobs)) if jobs else []
     events, statuses = [], {}
@@ -863,8 +908,16 @@ def build_feed(merge_audit=None):
     for (source, _), (rows, status) in zip(jobs, results):
         events.extend(rows)
         statuses[source["name"]] = status
-        SOURCE_FAILURES[source["name"]] = 0 if status.get("status") in ("ok", "stale") else SOURCE_FAILURES.get(source["name"], 0) + 1
-        if SOURCE_FAILURES[source["name"]] >= SOURCE_CIRCUIT_THRESHOLD:
+        with SOURCE_STATE_LOCK:
+            if status.get("status") == "ok":
+                SOURCE_FAILURES[source["name"]] = 0
+                SOURCE_NEXT_PROBE.pop(source["name"], None)
+            else:
+                SOURCE_FAILURES[source["name"]] = SOURCE_FAILURES.get(source["name"], 0) + 1
+                if SOURCE_FAILURES[source["name"]] >= SOURCE_CIRCUIT_THRESHOLD:
+                    SOURCE_NEXT_PROBE[source["name"]] = time.time() + SOURCE_PROBE_INTERVAL
+            failures = SOURCE_FAILURES[source["name"]]
+        if failures >= SOURCE_CIRCUIT_THRESHOLD:
             statuses[source["name"]] = dict(status, status="circuit-open", message="\u8fde\u7eed\u5931\u8d25\u8fbe\u5230\u7194\u65ad\u9608\u503c\uff1b\u53ef\u624b\u52a8\u91cd\u8bd5")
     events = deduplicate_urls(events)
     enriched = enrich_events(events)
@@ -958,8 +1011,10 @@ def _detail_pregeneration_worker(body):
         with CACHE_LOCK:
             DETAIL_PREFETCH_STATE = state
             if CACHE.get("body") is body:
-                CACHE["body"]["detailPrecompute"] = dict(state)
-                _write_feed_snapshot(CACHE["body"], CACHE.get("at", time.time()))
+                updated_body = dict(body)
+                updated_body["detailPrecompute"] = dict(state)
+                _write_feed_snapshot(updated_body, CACHE.get("at", time.time()))
+                CACHE["body"] = updated_body
     finally:
         with DETAIL_PREFETCH_LOCK:
             DETAIL_PREFETCH_ACTIVE.clear()
@@ -1056,6 +1111,16 @@ class Handler(SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=str(ROOT), **kwargs)
 
+    def translate_path(self, path):
+        """Resolve only paths contained by the application root."""
+        requested = unquote(urlparse(path).path)
+        candidate = (ROOT / requested.lstrip("/")).resolve()
+        try:
+            candidate.relative_to(ROOT)
+        except ValueError:
+            return str(ROOT / "__not_found__")
+        return str(candidate)
+
     def _serve_public_static(self, head_only=False):
         route = unquote(urlparse(self.path).path)
         if route in ("/", "/index.html"):
@@ -1124,9 +1189,13 @@ class Handler(SimpleHTTPRequestHandler):
     def _retry_source_worker(self, name):
         source = next((item for item in load_sources() if item.get("name") == name), None)
         if not source or not source.get("enabled", True): return
-        SOURCE_FAILURES[name] = 0
-        rows, status = rss_events(source)
-        SOURCE_FAILURES[name] = 0 if status.get("status") == "ok" else 1
+        rows, status = _safe_rss_events(source)
+        with SOURCE_STATE_LOCK:
+            SOURCE_FAILURES[name] = 0 if status.get("status") == "ok" else 1
+            if SOURCE_FAILURES[name] == 0:
+                SOURCE_NEXT_PROBE.pop(name, None)
+            else:
+                SOURCE_NEXT_PROBE[name] = time.time() + SOURCE_PROBE_INTERVAL
         with CACHE_LOCK:
             previous = CACHE.get("body")
             if not previous: return
@@ -1157,7 +1226,10 @@ class Handler(SimpleHTTPRequestHandler):
                     threading.Thread(target=self._retry_source_worker, args=(name,), name="atlas-source-retry", daemon=True).start()
                     with CACHE_LOCK:
                         if CACHE.get("body"):
-                            CACHE["body"].setdefault("sources", {})[name] = {"status": "retrying", "count": 0, "message": "\u6b63\u5728\u5355\u72ec\u91cd\u8bd5"}
+                            body = dict(CACHE["body"])
+                            body["sources"] = dict(body.get("sources", {}))
+                            body["sources"][name] = {"status": "retrying", "count": 0, "message": "\u6b63\u5728\u5355\u72ec\u91cd\u8bd5"}
+                            CACHE["body"] = body
                     return self.send_json({"queued": True, "name": name}, 202)
                 source["enabled"] = route_path.endswith("/enable")
                 SOURCES_FILE.write_text(json.dumps(sources, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -1165,7 +1237,10 @@ class Handler(SimpleHTTPRequestHandler):
                     CACHE["generation"] += 1
                     CACHE["at"] = 0
                     if CACHE.get("body"):
-                        CACHE["body"].setdefault("sources", {})[name] = {"status": "pending" if source["enabled"] else "disabled", "count": 0}
+                        body = dict(CACHE["body"])
+                        body["sources"] = dict(body.get("sources", {}))
+                        body["sources"][name] = {"status": "pending" if source["enabled"] else "disabled", "count": 0}
+                        CACHE["body"] = body
                 return self.send_json({"enabled": source["enabled"], "name": name})
             except (ValueError, UnicodeDecodeError, json.JSONDecodeError) as exc:
                 return self.send_json({"error": str(exc)}, 400)
